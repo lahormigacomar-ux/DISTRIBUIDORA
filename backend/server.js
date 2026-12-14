@@ -541,22 +541,103 @@ app.patch('/api/products/:id', async (req, res) => {
     }
 
     // 1. Update Product Metadata
-    const { error: pError } = await supabase.from('products').update(product).eq('id', id);
-    if (pError) {
-        console.error('PATCH Product Error:', pError);
-        return res.status(500).json(pError);
+    if (product && Object.keys(product).length > 0) {
+        const { error: pError } = await supabase.from('products').update(product).eq('id', id);
+        if (pError) {
+            console.error('PATCH Product Error:', pError);
+            return res.status(500).json(pError);
+        }
     }
 
-    // 2. Update Variants ONLY if provided
+    // 2. Update Variants ONLY if provided (update in-place to preserve variant IDs referenced by order_items)
     if (variants && Array.isArray(variants)) {
-        // Delete old variants
-        const { error: dError } = await supabase.from('product_variants').delete().eq('product_id', id);
-        if (dError) return res.status(500).json(dError);
+        const { data: existingVariants, error: fetchError } = await supabase
+            .from('product_variants')
+            .select('id')
+            .eq('product_id', id);
+        if (fetchError) {
+            console.error('PATCH Product Fetch Variants Error:', fetchError);
+            return res.status(500).json(fetchError);
+        }
 
-        // Insert new ones
-        const variantsWithId = variants.map(v => ({ ...v, product_id: id, company_id: companyId }));
-        const { error: vError } = await supabase.from('product_variants').insert(variantsWithId);
-        if (vError) return res.status(500).json(vError);
+        const existingIds = new Set((existingVariants || []).map(v => v.id));
+        const incomingIds = new Set();
+        const toUpdate = [];
+        const toInsert = [];
+
+        for (const rawVariant of variants) {
+            const { products: _ignoredProducts, created_at: _ignoredCreatedAt, ...variantData } = rawVariant;
+            if (variantData.id && existingIds.has(variantData.id)) {
+                incomingIds.add(variantData.id);
+                const { id: variantId, ...updateFields } = variantData;
+                toUpdate.push({
+                    id: variantId,
+                    fields: {
+                        ...updateFields,
+                        product_id: id,
+                        ...(companyId ? { company_id: companyId } : {})
+                    }
+                });
+            } else {
+                const { id: _ignoredId, ...insertFields } = variantData;
+                toInsert.push({
+                    ...insertFields,
+                    product_id: id,
+                    ...(companyId ? { company_id: companyId } : {})
+                });
+            }
+        }
+
+        // Update existing variants in place
+        for (const item of toUpdate) {
+            const { error: uError } = await supabase
+                .from('product_variants')
+                .update(item.fields)
+                .eq('id', item.id)
+                .eq('product_id', id);
+            if (uError) {
+                console.error('PATCH Product Update Variant Error:', uError);
+                return res.status(500).json(uError);
+            }
+        }
+
+        // Insert newly added variants
+        if (toInsert.length > 0) {
+            const { error: iError } = await supabase
+                .from('product_variants')
+                .insert(toInsert);
+            if (iError) {
+                console.error('PATCH Product Insert Variants Error:', iError);
+                return res.status(500).json(iError);
+            }
+        }
+
+        // Delete removed variants, or soft-delete if referenced by order_items
+        const removedIds = [...existingIds].filter(existingId => !incomingIds.has(existingId));
+        for (const removedId of removedIds) {
+            const { error: dError } = await supabase
+                .from('product_variants')
+                .delete()
+                .eq('id', removedId)
+                .eq('product_id', id);
+
+            if (dError) {
+                if (dError.code === '23503') {
+                    const { error: softErr } = await supabase
+                        .from('product_variants')
+                        .update({ is_active: false })
+                        .eq('id', removedId)
+                        .eq('product_id', id);
+                    if (softErr) {
+                        console.error('PATCH Product Soft-Delete Variant Error:', softErr);
+                        return res.status(500).json(softErr);
+                    }
+                } else {
+                    console.error('PATCH Product Delete Variant Error:', dError);
+                    return res.status(500).json(dError);
+                }
+            }
+        }
     }
 
     res.json({ success: true });

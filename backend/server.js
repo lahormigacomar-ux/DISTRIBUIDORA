@@ -718,25 +718,43 @@ app.post('/api/catalog/pdf', async (req, res) => {
             primaryColor: '#00bcd4',
             pageMargin: 40,
             showPageNumbers: true,
+            showValidityDate: true,
+            validityLabel: '',
             fontFamily: 'Public Sans'
         };
 
-        // PRIORITIZE req.body for live WYSIWYG parity
+        // Load saved DB settings first, then prioritize req.body overrides for live WYSIWYG parity
         const bodySettings = { ...req.body };
         // Remove filters from bodySettings to get just config
         delete bodySettings.selectedProducts;
         delete bodySettings.selectedFamilies;
         delete bodySettings.selectedGroups;
 
-        if (Object.keys(bodySettings).length > 5) { // If significant config passed
-            console.log('Using LIVE settings from Request Body');
-            catalogConfig = { ...catalogConfig, ...bodySettings };
-        } else if (cRes && cRes.data && cRes.data.value) {
-            console.log('Using SAVED settings from Database');
+        if (cRes && cRes.data && cRes.data.value) {
+            console.log('Loaded SAVED settings from Database');
             catalogConfig = { ...catalogConfig, ...cRes.data.value };
         } else if (cRes && cRes.error) {
             console.warn('Using DEFAULT catalog config due to DB error or missing data');
         }
+
+        if (Object.keys(bodySettings).length > 0) {
+            console.log('Applying LIVE settings from Request Body');
+            catalogConfig = { ...catalogConfig, ...bodySettings };
+        }
+
+        const todayArDate = new Intl.DateTimeFormat('es-AR', {
+            timeZone: 'America/Argentina/Buenos_Aires',
+            day: '2-digit',
+            month: '2-digit',
+            year: 'numeric'
+        }).format(new Date());
+
+        const customValidity = typeof catalogConfig.validityLabel === 'string'
+            ? catalogConfig.validityLabel.trim()
+            : '';
+        const resolvedValidityText = catalogConfig.showValidityDate === false
+            ? ''
+            : (customValidity || `Fecha: ${todayArDate}`);
 
         const priceLabelsRow = lRes?.data?.[0];
         const priceLabels = priceLabelsRow?.value || { price_unit: 'PRECIO BASE', price_bulk: 'Mayorista', price_business: 'Empresa', price_company: 'Distribuidor' };
@@ -827,8 +845,20 @@ app.post('/api/catalog/pdf', async (req, res) => {
         doc.on('error', err => {
             console.error('PDFKit Document Error:', err);
         });
+        const safeDateForFile = todayArDate.replace(/\//g, '-');
+        const safeValiditySlug = customValidity
+            ? '_' + customValidity
+                .normalize('NFD')
+                .replace(/[\u0300-\u036f]/g, '')
+                .replace(/[^a-zA-Z0-9]+/g, '_')
+                .replace(/^_+|_+$/g, '')
+                .toLowerCase()
+                .slice(0, 40)
+            : '';
+        const pdfFilename = `catalogo${safeValiditySlug}_${safeDateForFile}.pdf`;
+
         res.setHeader('Content-Type', 'application/pdf');
-        res.setHeader('Content-Disposition', 'attachment; filename=catalogo.pdf');
+        res.setHeader('Content-Disposition', `attachment; filename="${pdfFilename}"`);
         doc.pipe(res);
 
         const COLORS = {
@@ -855,7 +885,12 @@ app.post('/api/catalog/pdf', async (req, res) => {
 
             doc.fillColor(COLORS.cyan || '#00bcd4').fontSize(10).font('Helvetica-Bold').text(catalogConfig.headerSubtitle || 'CATÁLOGO PERSONALIZADO', textStartX, MARGIN + 10);
             doc.fillColor(COLORS.dark).fontSize(20).text(catalogConfig.headerTitle || 'CATÁLOGO DE PRODUCTOS', textStartX, MARGIN + 25);
-            doc.fillColor(COLORS.dark).fontSize(10).text(catalogConfig.headerUnderlineText || 'CATÁLOGO DE PRECIOS', MARGIN, MARGIN + 25, { align: 'right', width: 515 - 10 });
+            if (resolvedValidityText) {
+                doc.fillColor(COLORS.dark).fontSize(10).font('Helvetica-Bold').text(catalogConfig.headerUnderlineText || 'CATÁLOGO DE PRECIOS', MARGIN, MARGIN + 16, { align: 'right', width: 515 - 10 });
+                doc.fillColor('#475569').fontSize(8.5).font('Helvetica-Bold').text(resolvedValidityText.toUpperCase(), MARGIN, MARGIN + 34, { align: 'right', width: 515 - 10 });
+            } else {
+                doc.fillColor(COLORS.dark).fontSize(10).font('Helvetica-Bold').text(catalogConfig.headerUnderlineText || 'CATÁLOGO DE PRECIOS', MARGIN, MARGIN + 25, { align: 'right', width: 515 - 10 });
+            }
             doc.rect(MARGIN, MARGIN + 60, 515, 2).fill(COLORS.cyan || '#00bcd4');
             return 65; // Return height consumed
         };
@@ -882,6 +917,9 @@ app.post('/api/catalog/pdf', async (req, res) => {
         const drawFooter = () => {
             pageCount++;
             doc.rect(0, 815, 595, 27).fill(COLORS.cyan);
+            if (resolvedValidityText) {
+                doc.fillColor('#ffffff').fontSize(7).font('Helvetica-Bold').text(resolvedValidityText.toUpperCase(), MARGIN, 825, { width: 180 });
+            }
             doc.fillColor('#ffffff').fontSize(7).font('Helvetica-Bold').text((catalogConfig.footerWebsite || 'WWW.SRCLAVO.COM.AR').toUpperCase(), 0, 825, { align: 'center', width: 595 });
             if (catalogConfig.showPageNumbers) {
                 doc.text(`Pag. ${pageCount}`, 530, 825);

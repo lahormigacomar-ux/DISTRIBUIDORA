@@ -7,6 +7,13 @@ const CatalogPicker = ({ onClose }) => {
     const [selection, setSelection] = useState({ families: [], groups: [], products: [] });
     const [loading, setLoading] = useState(true);
     const [searchTerm, setSearchTerm] = useState('');
+    const [validityLabel, setValidityLabel] = useState('');
+
+    const todayArDate = new Intl.DateTimeFormat('es-AR', {
+        day: '2-digit',
+        month: '2-digit',
+        year: 'numeric'
+    }).format(new Date());
 
     useEffect(() => {
         fetchData();
@@ -45,18 +52,34 @@ const CatalogPicker = ({ onClose }) => {
 
     const handleExport = async () => {
         try {
+            const cleanValidity = validityLabel.trim();
             const response = await axios.post(`${API_URL}/catalog/pdf`, {
                 selectedFamilies: selection.families,
                 selectedGroups: selection.groups,
-                selectedProducts: selection.products
+                selectedProducts: selection.products,
+                showValidityDate: true,
+                ...(cleanValidity ? { validityLabel: cleanValidity } : {})
             }, { responseType: 'blob' });
+
+            const safeDateForFile = todayArDate.replace(/\//g, '-');
+            const safeValiditySlug = cleanValidity
+                ? '_' + cleanValidity
+                    .normalize('NFD')
+                    .replace(/[\u0300-\u036f]/g, '')
+                    .replace(/[^a-zA-Z0-9]+/g, '_')
+                    .replace(/^_+|_+$/g, '')
+                    .toLowerCase()
+                    .slice(0, 40)
+                : '';
+            const pdfFilename = `catalogo${safeValiditySlug}_${safeDateForFile}.pdf`;
 
             const url = window.URL.createObjectURL(new Blob([response.data]));
             const link = document.createElement('a');
             link.href = url;
-            link.setAttribute('download', 'catalogo_personalizado.pdf');
+            link.setAttribute('download', pdfFilename);
             document.body.appendChild(link);
             link.click();
+            link.remove();
             onClose();
         } catch (err) { console.error(err); alert("Error al generar el PDF"); }
     };
@@ -79,6 +102,20 @@ const CatalogPicker = ({ onClose }) => {
             </div>
 
             <div className="flex-1 overflow-y-auto p-6 space-y-6 custom-scrollbar">
+                {/* Validity / Date Section */}
+                <div className="space-y-2 p-3 bg-analyst-50/70 rounded-xl border border-analyst-100">
+                    <label className="text-[10px] font-black text-analyst-500 uppercase tracking-widest block">
+                        Vigencia / Fecha de Lista (opcional)
+                    </label>
+                    <input
+                        type="text"
+                        value={validityLabel}
+                        onChange={(e) => setValidityLabel(e.target.value)}
+                        placeholder={`Ej: Lista Noviembre 2026 (si queda vacío usa Fecha: ${todayArDate})`}
+                        className="w-full px-3 py-2 bg-white border border-analyst-200 rounded-lg text-xs font-bold outline-none focus:border-primary"
+                    />
+                </div>
+
                 {/* Families Section */}
                 <div className="space-y-3">
                     <h4 className="text-[10px] font-black text-analyst-400 uppercase tracking-widest px-1">Por Familias</h4>

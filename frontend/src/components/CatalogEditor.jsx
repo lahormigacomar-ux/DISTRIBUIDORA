@@ -13,6 +13,8 @@ const CatalogEditor = () => {
         fontFamily: 'Public Sans',
         pageMargin: 24,
         showPageNumbers: true,
+        showValidityDate: true,
+        validityLabel: '',
         numberFormat: 'Page X',
         catalogLogo: '',
         logoGallery: [],
@@ -20,6 +22,24 @@ const CatalogEditor = () => {
         groupingMode: 'family',
         sortingMode: 'alphabetical'
     });
+
+    const todayArDate = new Intl.DateTimeFormat('es-AR', {
+        day: '2-digit',
+        month: '2-digit',
+        year: 'numeric'
+    }).format(new Date());
+
+    const currentMonthLabel = (() => {
+        const now = new Date();
+        const month = now.toLocaleDateString('es-AR', { month: 'long' });
+        const capitalized = month.charAt(0).toUpperCase() + month.slice(1);
+        return `Lista ${capitalized} ${now.getFullYear()}`;
+    })();
+
+    const customValidity = (settings.validityLabel || '').trim();
+    const resolvedValidityText = settings.showValidityDate === false
+        ? ''
+        : (customValidity || `Fecha: ${todayArDate}`);
 
     const [priceLabels, setPriceLabels] = useState({ price_unit: 'PRECIO BASE', price_bulk: 'Mayorista', price_business: 'Empresa', price_company: 'Distribuidor' });
 
@@ -179,10 +199,22 @@ const CatalogEditor = () => {
                 timeout: 120000
             });
 
+            const safeDateForFile = todayArDate.replace(/\//g, '-');
+            const safeValiditySlug = customValidity
+                ? '_' + customValidity
+                    .normalize('NFD')
+                    .replace(/[\u0300-\u036f]/g, '')
+                    .replace(/[^a-zA-Z0-9]+/g, '_')
+                    .replace(/^_+|_+$/g, '')
+                    .toLowerCase()
+                    .slice(0, 40)
+                : '';
+            const pdfFilename = `catalogo${safeValiditySlug}_${safeDateForFile}.pdf`;
+
             const url = window.URL.createObjectURL(new Blob([response.data]));
             const link = document.createElement('a');
             link.href = url;
-            link.setAttribute('download', 'catalogo_editor.pdf');
+            link.setAttribute('download', pdfFilename);
             document.body.appendChild(link);
             link.click();
             link.remove();
@@ -868,6 +900,61 @@ const CatalogEditor = () => {
 
                             <section>
                                 <h3 className="text-[10px] font-black text-analyst-400 uppercase tracking-widest mb-4 flex items-center gap-2">
+                                    <span className="material-symbols-outlined text-sm">calendar_month</span> Fecha y Vigencia
+                                </h3>
+                                <div className="space-y-3">
+                                    <div className="flex items-center justify-between p-3 bg-analyst-50 rounded-xl border border-analyst-100">
+                                        <label htmlFor="showValidityDate" className="text-[10px] text-analyst-700 font-bold uppercase cursor-pointer">
+                                            Mostrar fecha / vigencia
+                                        </label>
+                                        <input
+                                            type="checkbox"
+                                            id="showValidityDate"
+                                            name="showValidityDate"
+                                            checked={settings.showValidityDate !== false}
+                                            onChange={handleChange}
+                                            className="w-4 h-4 text-primary rounded border-analyst-300"
+                                        />
+                                    </div>
+                                    {settings.showValidityDate !== false && (
+                                        <div className="space-y-2">
+                                            <label className="text-[10px] font-black text-analyst-600 uppercase">
+                                                Vigencia / Lista de Precios (opcional)
+                                            </label>
+                                            <input
+                                                name="validityLabel"
+                                                value={settings.validityLabel || ''}
+                                                onChange={handleChange}
+                                                placeholder={`Ej: ${currentMonthLabel} (vacío = fecha hoy)`}
+                                                className="w-full border-analyst-200 bg-analyst-50 rounded-lg text-xs font-bold focus:ring-primary focus:border-primary"
+                                                type="text"
+                                            />
+                                            <div className="flex gap-2">
+                                                <button
+                                                    type="button"
+                                                    onClick={() => setSettings(prev => ({ ...prev, validityLabel: '' }))}
+                                                    className={`flex-1 py-1.5 px-2 rounded-lg text-[9px] font-black uppercase border transition-all ${!customValidity ? 'border-primary bg-primary/10 text-primary' : 'border-analyst-200 bg-white text-analyst-500 hover:bg-analyst-50'}`}
+                                                >
+                                                    Solo fecha hoy
+                                                </button>
+                                                <button
+                                                    type="button"
+                                                    onClick={() => setSettings(prev => ({ ...prev, validityLabel: currentMonthLabel }))}
+                                                    className={`flex-1 py-1.5 px-2 rounded-lg text-[9px] font-black uppercase border transition-all ${customValidity === currentMonthLabel ? 'border-primary bg-primary/10 text-primary' : 'border-analyst-200 bg-white text-analyst-500 hover:bg-analyst-50'}`}
+                                                >
+                                                    {currentMonthLabel}
+                                                </button>
+                                            </div>
+                                            <p className="text-[9px] font-bold text-analyst-400 uppercase">
+                                                Se imprimirá: <span className="text-analyst-700">{resolvedValidityText}</span>
+                                            </p>
+                                        </div>
+                                    )}
+                                </div>
+                            </section>
+
+                            <section>
+                                <h3 className="text-[10px] font-black text-analyst-400 uppercase tracking-widest mb-4 flex items-center gap-2">
                                     <span className="material-symbols-outlined text-sm">text_fields</span> Textos Fijos
                                 </h3>
                                 <div className="space-y-4">
@@ -1208,6 +1295,11 @@ const CatalogEditor = () => {
                                             >
                                                 {settings.headerUnderlineText}
                                             </p>
+                                            {resolvedValidityText && (
+                                                <p className="text-[8.5px] font-bold text-slate-600 uppercase tracking-wide mt-1">
+                                                    {resolvedValidityText}
+                                                </p>
+                                            )}
                                         </div>
                                     </div>
                                 ) : (
@@ -1245,6 +1337,13 @@ const CatalogEditor = () => {
 
                                 {/* Footer */}
                                 <footer className="absolute bottom-0 left-0 right-0 h-[27px] flex items-center px-10 transition-colors" style={{ backgroundColor: settings.primaryColor }}>
+                                    {resolvedValidityText && (
+                                        <div className="absolute left-10">
+                                            <p className="text-[7px] font-black text-white uppercase">
+                                                {resolvedValidityText}
+                                            </p>
+                                        </div>
+                                    )}
                                     <div className="flex-1 text-center">
                                         <p
                                             contentEditable
